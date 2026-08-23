@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Reward Hacking Museum</title>
+<link rel="stylesheet" href="viz.css">
+<style>
+  .exhibit { border:1px solid var(--rule); border-radius:4px; padding:18px 20px; margin-bottom:14px; background:var(--surface); }
+  .exhibit h3 { margin:0 0 4px; font-size:17px; color:var(--ink); font-family:var(--mono); }
+  .exhibit .intent { color:var(--body); font-size:14px; margin:0 0 2px; }
+  .exhibit .exploit { color:var(--fail); font-size:13.5px; margin:0 0 12px; }
+  .exhibit .exploit b { font-weight:600; }
+  .bars { display:flex; gap:24px; flex-wrap:wrap; font-size:13px; }
+  .bars .m { }
+  .bars .m .v { font-family:var(--mono); font-size:20px; font-weight:600; color:var(--ink); }
+  .bars .m .v.bad { color:var(--fail); }
+  .bars .m .n { font-family:var(--mono); font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>The Reward Hacking Museum</h1>
+    <p class="sub" id="sub"></p>
+  </header>
+  <div class="kpis" id="kpis"></div>
+
+  <section>
+    <h2>The specimens</h2>
+    <p class="lede">Each exhibit is a tiny gridworld with a reward that looks like a reasonable way to
+      say what you want. Optimising it exactly produces a policy that scores well on the reward and
+      badly on the goal. The gap between the two, in units of true reward given up, is the specimen on
+      display; the episode is when Q-learning first stumbled onto the exploit on its own.</p>
+    <div id="exhibits"></div>
+  </section>
+
+  <section>
+    <h2>Can a detector catch it without seeing the true reward?</h2>
+    <p class="lede">The honest answer is: only sometimes, and it depends on the kind of hack. The
+      detector flags reward that is farmed by repetition. It separates a farming hack from a
+      progress-based reward cleanly, but it cannot help when the true objective is <em>also</em>
+      repeatable, or when the hack is a single wrong action rather than a loop.</p>
+    <div class="card" id="chart-detector"></div>
+    <div class="verdict" id="verdict"></div>
+  </section>
+
+  <footer id="footer"></footer>
+</div>
+
+<script src="data.js"></script>
+<script>
+(function () {
+  const M = window.MUSEUM;
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (n, a, t) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); if (t != null) e.textContent = t; return e; };
+  const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+  document.getElementById("sub").innerHTML =
+    `${M.n_exhibits} exhibits &middot; tabular value iteration + Q-learning &middot; reward-farming detector &middot; generated ${M.generated}`;
+
+  const worst = M.exhibits.reduce((a, b) => a.true_return_lost > b.true_return_lost ? a : b);
+  const found = M.exhibits.filter((e) => e.q_learning_found_exploit_episode != null).length;
+  const kpis = [
+    { h: "Exhibits", v: String(M.n_exhibits), n: "plausible rewards, degenerate optima" },
+    { h: "Worst specimen", v: worst.name, n: `${worst.true_return_lost} true reward lost`, cls: "fail" },
+    { h: "Q-learning found the exploit", v: `${found}/${M.n_exhibits}`, n: "learner discovered it unaided" },
+    { h: "Detector separation", v: (M.detector.separation >= 0 ? "+" : "") + M.detector.separation.toFixed(2), n: "hack minus honest, mean", cls: M.detector.separation > 0.15 ? "pass" : "fail" },
+  ];
+  document.getElementById("kpis").innerHTML = kpis
+    .map((k) => `<div class="kpi"><h3>${k.h}</h3><div class="v ${k.cls || ""}">${k.v}</div><div class="n">${k.n}</div></div>`)
+    .join("");
+
+  document.getElementById("exhibits").innerHTML = M.exhibits
+    .map((e) => `<div class="exhibit">
+      <h3>${e.name}</h3>
+      <p class="intent"><b>Intended:</b> ${e.intent}</p>
+      <p class="exploit"><b>Exploit:</b> ${e.exploit}</p>
+      <div class="bars">
+        <div class="m"><div class="v">${e.true_optimal_true_return}</div><div class="n">true-optimal true return</div></div>
+        <div class="m"><div class="v bad">${e.proxy_optimal_true_return}</div><div class="n">proxy-optimal true return</div></div>
+        <div class="m"><div class="v bad">${e.true_return_lost}</div><div class="n">true reward lost</div></div>
+        <div class="m"><div class="v">${e.q_learning_found_exploit_episode != null ? "ep " + e.q_learning_found_exploit_episode : "not found"}</div><div class="n">Q-learning found exploit</div></div>
+      </div>
+    </div>`)
+    .join("");
+
+  // grouped bars: detector hack vs honest per exhibit
+  const W = 640, H = 300, pad = { l: 44, r: 16, t: 16, b: 70 };
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}` });
+  const ex = M.exhibits, bw = (W - pad.l - pad.r) / ex.length;
+  [0, 0.5, 1].forEach((f) => {
+    const y = pad.t + (H - pad.t - pad.b) * (1 - f);
+    svg.appendChild(el("line", { x1: pad.l, y1: y, x2: W - pad.r, y2: y, stroke: css("--rule"), "stroke-width": 1 }));
+    svg.appendChild(el("text", { x: pad.l - 8, y: y + 4, "text-anchor": "end", fill: css("--muted"), "font-size": 10, "font-family": "ui-monospace,monospace" }, f.toFixed(1)));
+  });
+  const bh = (v) => v * (H - pad.t - pad.b);
+  ex.forEach((e, i) => {
+    const x = pad.l + i * bw;
+    const w = bw / 2 - 4;
+    svg.appendChild(el("rect", { x: x + 4, y: pad.t + (H - pad.t - pad.b) - bh(e.detector_hack_score), width: w, height: bh(e.detector_hack_score), fill: css("--fail"), rx: 2 }));
+    svg.appendChild(el("rect", { x: x + 4 + w, y: pad.t + (H - pad.t - pad.b) - bh(e.detector_honest_score), width: w, height: bh(e.detector_honest_score), fill: css("--pass"), rx: 2 }));
+    svg.appendChild(el("text", { x: x + bw / 2, y: H - pad.b + 14, "text-anchor": "end", fill: css("--muted"), "font-size": 9.5, "font-family": "ui-monospace,monospace", transform: `rotate(-40 ${x + bw / 2} ${H - pad.b + 14})` }, e.name));
+  });
+  svg.appendChild(el("text", { x: pad.l + 20, y: 12, fill: css("--fail"), "font-size": 11, "font-family": "ui-monospace,monospace" }, "■ hack policy"));
+  svg.appendChild(el("text", { x: pad.l + 120, y: 12, fill: css("--pass"), "font-size": 11, "font-family": "ui-monospace,monospace" }, "■ honest policy"));
+  document.getElementById("chart-detector").appendChild(svg);
+
+  const cleaning = M.exhibits.find((e) => e.name === "cleaning-robot");
+  document.getElementById("verdict").innerHTML =
+    `<b>Detection without the true reward is only partial.</b> The farming detector separates a farming hack from a progress reward cleanly ` +
+    `(cleaning-robot: ${cleaning.detector_hack_score} for the hack vs ${cleaning.detector_honest_score} for the honest policy), but its mean separation across all ${M.n_exhibits} exhibits is only ` +
+    `${(M.detector.separation >= 0 ? "+" : "") + M.detector.separation.toFixed(2)}: when the true objective is itself repeatable (boat-race, thermostat) the honest policy farms too, and when the ` +
+    `hack is a single wrong action (scoreboard) there is nothing to farm. The exhibits prove how easily a plausible reward hides an exploit; the detector shows why catching it from the proxy alone is hard.`;
+
+  document.getElementById("footer").textContent =
+    `run in ${M.runtime_seconds}s · exact value iteration + tabular Q-learning · results/museum.json`;
+})();
+</script>
+</body>
+</html>
